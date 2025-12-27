@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Mensiv Gesture Magic</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"></script>
+<style>
+html,body{margin:0;overflow:hidden;background:#050505;}
+canvas{display:block;}
+.glass{background: rgba(255,255,255,0.08);backdrop-filter: blur(18px);border:1px solid rgba(255,255,255,0.15);}
+#webcam{transform: scaleX(-1);}
+</style>
+</head>
+<body>
+
+<div id="loading" class="fixed inset-0 z-50 flex items-center justify-center bg-black">
+  <div class="text-xl animate-pulse">Initializing Mensiv Magic… ✨</div>
+</div>
+
+<div class="fixed top-4 left-4 z-20 glass rounded-xl p-4 w-64">
+  <div class="font-semibold">Gesture</div>
+  <div id="gestureLabel" class="text-pink-400 text-lg">None</div>
+</div>
+
+<video id="webcam" autoplay muted playsinline class="fixed bottom-4 right-4 w-64 rounded-xl glass z-20"></video>
+
+<script type="module">
+import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
+import { EffectComposer } from 'https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from 'https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/postprocessing/UnrealBloomPass.js';
+
+// ---------- THREE SETUP ----------
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(60, innerWidth/innerHeight, 0.1, 1000);
+camera.position.z = 35;
+
+const renderer = new THREE.WebGLRenderer({antialias:true});
+renderer.setSize(innerWidth,innerHeight);
+renderer.setPixelRatio(window.devicePixelRatio);
+document.body.appendChild(renderer.domElement);
+
+const composer = new EffectComposer(renderer);
+composer.addPass(new RenderPass(scene,camera));
+const bloomStrength = window.innerWidth<768 ? 0.5 : 1.5;
+composer.addPass(new UnrealBloomPass(new THREE.Vector2(innerWidth,innerHeight),bloomStrength,0.4,0.85));
+
+// ---------- PARTICLES ----------
+const COUNT = window.innerWidth<768 ? 5000 : 20000;
+const pos = new Float32Array(COUNT*3);
+const col = new Float32Array(COUNT*3);
+const tPos = new Float32Array(COUNT*3);
+const tCol = new Float32Array(COUNT*3);
+const baseZ = new Float32Array(COUNT);
+for(let i=0;i<COUNT;i++) baseZ[i]=(Math.random()-0.5)*2;
+
+const geo = new THREE.BufferGeometry();
+geo.setAttribute('position',new THREE.BufferAttribute(pos,3));
+geo.setAttribute('color',new THREE.BufferAttribute(col,3));
+const mat = new THREE.PointsMaterial({size:0.2,vertexColors:true});
+const points = new THREE.Points(geo,mat);
+scene.add(points);
+
+const lerp=(a,b,t)=>a+(b-a)*t;
+function updateParticles(){
+  for(let i=0;i<COUNT*3;i++){
+    pos[i]=lerp(pos[i], tPos[i], 0.2);
+    col[i]=lerp(col[i], tCol[i], 0.2);
+  }
+  geo.attributes.position.needsUpdate=true;
+  geo.attributes.color.needsUpdate=true;
+}
+
+// ---------- SHAPES ----------
+function loveShape(time=0){
+  for(let i=0;i<COUNT;i++){
+    const t=Math.random()*Math.PI*2;
+    const x=16*Math.pow(Math.sin(t),3)*0.5;
+    const y=(13*Math.cos(t)-5*Math.cos(2*t)-2*Math.cos(3*t)-Math.cos(4*t))*0.5;
+    const z=baseZ[i]+Math.sin(time+i*0.01)*0.5;
+    tPos.set([x,y,z],i*3);
+    tCol.set([1,0.3,0.6],i*3);
+  }
+}
+
+function flowerShape(time=0){
+  for(let i=0;i<COUNT;i++){
+    const angle=Math.random()*Math.PI*2;
+    const radius=Math.sqrt(Math.random())*10;
+    const x=radius*Math.cos(angle)*Math.sin(radius);
+    const y=radius*Math.sin(angle)*Math.sin(radius);
+    const z=Math.cos(radius)*Math.random()*2+Math.sin(time+i*0.01)*0.3;
+    tPos.set([x,y,z],i*3);
+    tCol.set([0.9,0.6+Math.random()*0.3,1],i*3);
+  }
+}
+
+function textShape(txt){
+  const canvas=document.createElement('canvas');
+  canvas.width=512; canvas.height=128;
+  const ctx=canvas.getContext('2d');
+  ctx.fillStyle='white'; ctx.font='bold 80px sans-serif';
+  ctx.fillText(txt,10,100);
+  const data=ctx.getImageData(0,0,canvas.width,canvas.height).data;
+  for(let i=0;i<COUNT;i++){
+    let found=false;
+    while(!found){
+      const xi=Math.floor(Math.random()*canvas.width);
+      const yi=Math.floor(Math.random()*canvas.height);
+      const alpha=data[(yi*canvas.width+xi)*4+3];
+      if(alpha>128){
+        tPos.set([(xi-canvas.width/2)*0.2,(canvas.height/2-yi)*0.2,(Math.random()-0.5)*2],i*3);
+        tCol.set([Math.random(),0.8,0.5],i*3);
+        found=true;
+      }
+    }
+  }
+}
+
+function imageShape(){ textShape('GAMBAR'); }
+
+// ---------- HAND TRAIL ----------
+let handTrail = new Float32Array(COUNT*3);
+function trailShape(lm){
+  for(let i=0;i<COUNT;i++){
+    const idx=i%lm.length;
+    const x=(lm[idx].x-0.5)*20;
+    const y=(0.5-lm[idx].y)*20;
+    const z=(lm[idx].z-0.5)*5;
+    tPos.set([x,y,z],i*3);
+    tCol.set([Math.random(),0.8,Math.random()],i*3);
+  }
+}
+
+// ---------- MEDIAPIPE HANDS ----------
+const video=document.getElementById('webcam');
+const gestureLabel=document.getElementById('gestureLabel');
+let ready=false;
+let gestureBuffer=[];
+const BUFFER_SIZE=5;
+
+const hands=new Hands({locateFile:f=>`https://cdn.jsdelivr.net/npm/@mediapipe/hands/${f}`});
+hands.setOptions({maxNumHands:1,modelComplexity:1,minDetectionConfidence:0.8,minTrackingConfidence:0.8});
+
+hands.onResults(res=>{
+  if(!ready){ready=true;document.getElementById('loading').style.display='none';}
+  if(!res.multiHandLandmarks || res.multiHandLandmarks.length===0){
+    gestureLabel.textContent='No Hand'; flowerShape(); return;
+  }
+  const lm=res.multiHandLandmarks[0];
+
+  let fingers=0;
+  if(lm[8].y<lm[6].y+0.04) fingers++;
+  if(lm[12].y<lm[10].y+0.04) fingers++;
+  if(lm[16].y<lm[14].y+0.04) fingers++;
+  if(lm[20].y<lm[18].y+0.04) fingers++;
+  if(lm[4].x<lm[3].x+0.04) fingers++;
+
+  gestureBuffer.push(fingers);
+  if(gestureBuffer.length>BUFFER_SIZE) gestureBuffer.shift();
+  const counts={}; gestureBuffer.forEach(f=>counts[f]=(counts[f]||0)+1);
+  let stableGesture=Object.keys(counts).reduce((a,b)=>counts[a]>counts[b]?a:b);
+  stableGesture=parseInt(stableGesture);
+
+  switch(stableGesture){
+    case 1: gestureLabel.textContent='Happy Mensiv'; textShape('Happy Mensiv'); break;
+    case 2: gestureLabel.textContent='Bunga'; flowerShape(Date.now()*0.001); break;
+    case 3: gestureLabel.textContent='Hati'; loveShape(Date.now()*0.001); break;
+    case 4: gestureLabel.textContent='Gambar'; imageShape(); break;
+    case 5: gestureLabel.textContent='Semoga Langgeng'; textShape('Semoga Langgeng'); break;
+    default: gestureLabel.textContent='No Hand'; flowerShape();
+  }
+
+  // trail tangan
+  trailShape(lm);
+});
+
+// Kamera
+async function startCamera(){
+  const cam=new Camera(video,{onFrame:async()=>{if(video.readyState===4) await hands.send({image:video});},width:480,height:360});
+  await cam.start();
+}
+startCamera();
+
+// Loop render
+function animate(){requestAnimationFrame(animate);updateParticles();composer.render();}
+animate();
+
+window.addEventListener('resize',()=>{
+  camera.aspect=innerWidth/innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth,innerHeight);
+  composer.setSize(innerWidth,innerHeight);
+});
+</script>
+</body>
+</html>
